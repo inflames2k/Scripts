@@ -759,6 +759,29 @@
                 }
                 .albumCover a:hover { border-color: var(--epa-accent-text) !important; }
 
+                /* ---------- Anmeldeseite ---------- */
+                #kmain .box.photoslogin { box-sizing: border-box; width: 400px !important; max-width: 100%; margin: 56px auto 0 !important; float: none !important; }
+                #kmain .photoslogin .bd .mr { padding: 20px 24px 24px !important; }
+                #kmain .photoslogin table, #kmain .photoslogin tbody, #kmain .photoslogin tr, #kmain .photoslogin td { display: block; width: auto !important; padding: 0 !important; }
+                #kmain .photoslogin tr { margin-bottom: 14px; }
+                #kmain .photoslogin .formlabel label { display: inline; }
+                #kmain .photoslogin .formlabel .label { display: block; margin-bottom: 5px; color: var(--epa-text-muted) !important; font-weight: 500; }
+                #kmain .photoslogin input.text {
+                    box-sizing: border-box;
+                    width: 100% !important;
+                    height: 38px;
+                    padding: 0 12px;
+                    border: 1px solid var(--epa-border) !important;
+                    border-radius: 6px;
+                    background: var(--epa-control) !important;
+                    color: var(--epa-text-strong) !important;
+                    font-size: 14px;
+                }
+                #kmain .photoslogin input.text:focus { outline: 0; border-color: var(--epa-accent-text) !important; }
+                #kmain .photoslogin .bbutton { display: block; float: none !important; width: 100% !important; margin: 20px 0 0 0; }
+                #kmain .photoslogin .bbutton .btmi { line-height: 40px; }
+                #ft { margin-top: 24px; }
+
                 /* ---------- Qualitätsübersicht ---------- */
                 #kmain .corrected_photos_stats_green, #kmain .corrected_photos_stats_yellow, #kmain .corrected_photos_stats_orange, #kmain .corrected_photos_stats_red {
                     --epa-stat: var(--epa-low);
