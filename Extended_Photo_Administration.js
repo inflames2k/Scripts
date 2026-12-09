@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name        Extended Photo Administration
 // @match       https://photo.knuddels.de/*
-// @version     3.3
+// @version     3.4
 // @grant       GM_openInTab
 // @grant       unsafeWindow
 // @author      riesaboy
@@ -31,6 +31,7 @@
         static AI_THRESHOLD_HIGH = 70;
         static AI_THRESHOLD_MEDIUM = 50;
         static BUTTON_COOLDOWN = 0;
+        static NICK_COPY_PREFIX = '';                 // wird dem Nick beim Kopieren vorangestellt, z. B. '/w +' für einen fertigen Flüster-Befehl
         static SINGLE_SEARCH_BUTTON = true;           // ein Button "Bildsuche" (Yandex + Google + TinEye) statt dreier Einzelbuttons; false = alte Einzelbuttons
 
         // KI-Sammelprüfung über das Seitenmenü
@@ -113,6 +114,66 @@
             } catch (e) {
                 // localStorage nicht verfügbar - Einstellung gilt dann nur bis zum Neuladen
             }
+        }
+
+        // Text in die Zwischenablage legen; liefert true bei Erfolg
+        static async copyText(text) {
+            try {
+                await navigator.clipboard.writeText(text);
+                return true;
+            } catch (e) {
+                const field = document.createElement('textarea');
+                field.value = text;
+                field.setAttribute('readonly', '');
+                field.style.cssText = 'position:fixed;top:0;left:-9999px;opacity:0';
+                document.body.appendChild(field);
+                field.select();
+                let ok = false;
+                try { ok = document.execCommand('copy'); } catch (err) { ok = false; }
+                field.remove();
+                return ok;
+            }
+        }
+    }
+
+    /**
+     * Kurze Rückmeldung am unteren Rand (z. B. nach dem Kopieren eines Nicks)
+     */
+    class Toast {
+        static show(text) {
+            if (!this.element) {
+                this.addStyles();
+                this.element = $('<div class="epa-toast" role="status" aria-live="polite"></div>').appendTo('body');
+            }
+            this.element.text(text).addClass('epa-toast-visible');
+            clearTimeout(this.timer);
+            this.timer = setTimeout(() => this.element.removeClass('epa-toast-visible'), 1800);
+        }
+
+        static addStyles() {
+            const styles = `
+                .epa-toast {
+                    position: fixed;
+                    left: 50%;
+                    bottom: 24px;
+                    z-index: 100000;
+                    max-width: 80vw;
+                    padding: 8px 14px;
+                    border: 1px solid var(--epa-border, #3a3350);
+                    border-radius: 6px;
+                    background: var(--epa-card, #221e2d);
+                    color: var(--epa-text-strong, #f3f0fa);
+                    font: 13px/1.4 Arial, Helvetica, sans-serif;
+                    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+                    opacity: 0;
+                    transform: translateX(-50%);
+                    transition: opacity .15s ease;
+                    pointer-events: none;
+                }
+                .epa-toast.epa-toast-visible { opacity: 1; }
+                @media (prefers-reduced-motion: reduce) { .epa-toast { transition: none; } }
+            `;
+            $('<style>').text(styles).appendTo('head');
         }
     }
 
@@ -462,7 +523,17 @@
             const label = $.trim(detail.text().replace(/\s+/g, ' ')).replace(/\(\s+/g, '(').replace(/\s+([,)])/g, '$1');
             if (!label) return;
 
-            $('<strong class="epa-group-user"></strong>').text(label).prependTo(meta);
+            // Der Nick ist anklickbar und landet dann in der Zwischenablage
+            const nick = Utils.extractName(label);
+            const user = $('<strong class="epa-group-user"></strong>');
+            if (nick) {
+                const nickElement = $('<span class="epa-nick" role="button" tabindex="0" title="Klicken, um den Nick zu kopieren"></span>').text(nick);
+                UserGrouper.bindNickCopy(nickElement, nick);
+                user.append(nickElement, document.createTextNode(label.slice(nick.length)));
+            } else {
+                user.text(label);
+            }
+            user.prependTo(meta);
 
             const age = Utils.extractAge(label);
             if (age && Number(age) < Config.AGE_THRESHOLD) {
@@ -470,6 +541,20 @@
             }
             const gender = Utils.extractGender(label);
             if (gender) group.addClass('epa-' + gender);
+        }
+
+        static bindNickCopy(element, nick) {
+            const copy = async () => {
+                const ok = await Utils.copyText(Config.NICK_COPY_PREFIX + nick);
+                Toast.show(ok ? `„${nick}“ kopiert` : 'Kopieren nicht möglich');
+            };
+            element.on('click', copy);
+            element.on('keydown', (e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    copy();
+                }
+            });
         }
 
         static addStyles(scope = '#form-control') {
@@ -568,6 +653,9 @@
                 }
                 #form-control .epa-group-user { margin-right: 12px; color: var(--epa-text-strong); }
                 #form-control .epa-album-group.epa-underage .epa-group-user { color: var(--epa-warn-text); }
+                #form-control .epa-nick { cursor: pointer; }
+                #form-control .epa-nick:hover { text-decoration: underline; }
+                #form-control .epa-nick:focus-visible { outline: 2px solid var(--epa-accent-text); outline-offset: 2px; }
                 #form-control .epa-album-group .complete_album_checkbox {
                     float: right;
                     width: auto;
@@ -1920,6 +2008,82 @@
     }
 
     /**
+     * Löschen-Button je Kommentar: hakt nur diesen Kommentar an und sendet das Formular ab
+     */
+    class CommentDeleteButton {
+        static init() {
+            const rows = $('li.usercomment').filter(function() {
+                return $(this).find('input[name="commentId"]').length > 0;
+            });
+            if (!rows.length) return;
+
+            this.addStyles();
+
+            rows.each(function() {
+                const row = $(this);
+                if (row.data('epaDeleteButton')) return;
+
+                const checkbox = row.find('input[name="commentId"]').first();
+                const form = row.closest('form');
+                if (!form.length) return;
+                row.data('epaDeleteButton', true);
+
+                const button = $('<button type="button" class="epa-comment-delete" title="Diesen Kommentar sofort löschen">Löschen</button>');
+                button.on('click', (e) => {
+                    e.preventDefault();
+                    CommentDeleteButton.remove(button, checkbox, form);
+                });
+
+                const deleter = row.find('.deleter').first();
+                const comment = row.find('.comment').first();
+                if (deleter.length) deleter.prepend(button);
+                else (comment.length ? comment : row).append(button);
+            });
+        }
+
+        static remove(button, checkbox, form) {
+            // nur dieser Kommentar soll gelöscht werden, auch wenn woanders schon etwas angehakt war
+            form.find('input[name="commentId"]').not(checkbox).prop('checked', false);
+            checkbox.prop('checked', true);
+
+            button.prop('disabled', true).text('Lösche…');
+            // falls die Seite nicht neu lädt, den Button wieder freigeben
+            setTimeout(() => button.prop('disabled', false).text('Löschen'), 8000);
+
+            const submit = form.find('input[type="submit"], button[type="submit"]').first();
+            if (submit.length) {
+                submit[0].click();
+            } else if (form[0].requestSubmit) {
+                form[0].requestSubmit();
+            } else {
+                form[0].submit();
+            }
+        }
+
+        static addStyles() {
+            const styles = `
+                .epa-comment-delete {
+                    box-sizing: border-box;
+                    height: 24px;
+                    margin: 0 10px 0 0;
+                    padding: 0 10px;
+                    border: 1px solid var(--epa-border, #3a3350);
+                    border-radius: 5px;
+                    background: var(--epa-control, #322c43);
+                    color: var(--epa-text, #dedae8);
+                    font: 500 12px/1 Arial, Helvetica, sans-serif;
+                    vertical-align: middle;
+                    cursor: pointer;
+                }
+                .epa-comment-delete:hover { border-color: var(--epa-high, #ff8a8a); color: var(--epa-high, #ff8a8a); }
+                .epa-comment-delete:focus-visible { outline: 2px solid var(--epa-accent-text, #b79df0); outline-offset: 1px; }
+                .epa-comment-delete:disabled { color: var(--epa-text-muted, #9d96ae); border-color: var(--epa-border, #3a3350); cursor: default; }
+            `;
+            $('<style>').text(styles).appendTo('head');
+        }
+    }
+
+    /**
      * Main application class that orchestrates all functionality
      */
     class PhotoAdministrationApp {
@@ -1955,6 +2119,9 @@
 
             // Kommentar aus dem Meldesystem ansteuern
             CommentFocus.init();
+
+            // Löschen-Button je Kommentar
+            CommentDeleteButton.init();
         }
 
        setAllToOk() {
