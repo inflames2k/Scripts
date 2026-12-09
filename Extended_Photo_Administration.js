@@ -250,9 +250,12 @@
     class AIDetectionService {
         constructor() {
             this.proxyManager = new ProxyManager();
+            this.cache = new Map(); // erfolgreiche Ergebnisse je Bild-URL (dasselbe Profilfoto steht in jedem Album des Nutzers)
         }
 
         async checkImage(imageUrl, signal) {
+            if (this.cache.has(imageUrl)) return this.cache.get(imageUrl);
+
             try {
                 const response = await fetch(imageUrl, { signal });
                 if (!response.ok) {
@@ -272,7 +275,9 @@
                 );
 
                 const apiData = await apiResponse.json();
-                return this.processApiResponse(apiData);
+                const result = this.processApiResponse(apiData);
+                this.cache.set(imageUrl, result);
+                return result;
 
             } catch (error) {
                 throw new Error('Bild konnte nicht geladen werden: ' + error.message);
@@ -389,7 +394,6 @@
             } else if (Utils.isCurrentPage(Config.URLS.ADMIN_PROFILE)) {
                 // Fotoadministration eines einzelnen Nutzers: gleiche Karte wie in der Profilkontrolle
                 this.groupSingleProfile();
-                this.reorderSingleProfile();
                 this.addStyles('#kmain form#form');
                 return;
             } else {
@@ -409,89 +413,6 @@
                 const gender = Utils.extractGender(info);
                 if (gender) li.addClass('epa-' + gender);
             });
-        }
-
-        /**
-         * Einzelnutzer-Seite: Reihenfolge der Abschnitte im Formular neu ordnen
-         *   Foto-Karte -> Administration ausführen -> Uploadsperren | Ein-/Ausblendungen (nebeneinander)
-         *   -> bisherige Profilfotos -> abgelehnte Profilfotos
-         * Es werden nur Knoten verschoben (auch lose Textknoten), keine Formularfelder verändert.
-         */
-        static reorderSingleProfile() {
-            const form = $('#kmain form#form').first();
-            const card = form.children('ul').first();
-            if (!form.length || !card.length) return;
-
-            // Formularinhalt hinter der Karte an den Trennlinien in Abschnitte schneiden
-            const isLine = node => node.nodeType === 1 && node.tagName === 'DIV' &&
-                /border-width:\s*1px 0 0 0/.test(node.getAttribute('style') || '');
-            const sections = [];
-            let current = null;
-            let started = false;
-            Array.from(form[0].childNodes).forEach(node => {
-                if (node === card[0]) { started = true; return; }
-                if (!started) return;
-                if (isLine(node)) { current = { nodes: [node] }; sections.push(current); return; }
-                if (current) current.nodes.push(node);
-            });
-
-            const byTitle = {};
-            sections.forEach(section => {
-                const h3 = section.nodes.find(n => n.nodeType === 1 && n.matches && n.matches('.h.h3'));
-                if (h3) section.title = $.trim($(h3).text());
-                if (section.title) byTitle[section.title] = section;
-            });
-
-            const admin = byTitle['Administration ausführen'];
-            const locks = byTitle['History bisherige Uploadsperren'];
-            const hides = byTitle['History bisherige Ein- und Ausblendungen der Fotos des Users'];
-            if (!admin) return; // unbekannter Seitenaufbau: nichts anfassen
-
-            // Jeder Abschnitt wird zu einer Karte: Kopf (Überschrift) + Inhalt; die alten Trennlinien entfallen
-            const makeCard = section => {
-                const card = document.createElement('div');
-                card.className = 'epa-card';
-                const body = document.createElement('div');
-                body.className = 'epa-card-body';
-                section.nodes.slice(1).forEach(n => {
-                    if (n.nodeType === 1 && n.matches('.h.h3')) card.appendChild(n);
-                    else body.appendChild(n);
-                });
-                card.appendChild(body);
-                return card;
-            };
-
-            const frag = document.createDocumentFragment();
-
-            const adminCard = makeCard(admin);
-            adminCard.classList.add('epa-admin-block'); // fängt auch den schwebenden Ausführen-Button ab
-            const actions = $('<div class="epa-admin-actions"></div>');
-            const button = $(adminCard).find('.bbutton.submit').first();
-            if (button.length) {
-                button.before(actions);
-                actions.append(button, button.nextAll('.submit_info').first());
-            }
-            frag.appendChild(adminCard);
-
-            const columns = [locks, hides].filter(Boolean);
-            if (columns.length) {
-                const row = document.createElement('div');
-                row.className = 'epa-history-row';
-                columns.forEach(section => row.appendChild(makeCard(section)));
-                frag.appendChild(row);
-            }
-
-            // Bildhistorien als Karten, jeweils in der bisherigen Reihenfolge nach den beiden Textkarten
-            ['History bisherige Profilfotos', 'History bisher abgelehnter Profilfotos'].forEach(title => {
-                if (byTitle[title]) frag.appendChild(makeCard(byTitle[title]));
-            });
-
-            // Alte Trennlinien der Abschnitte entfernen (Inhalte stehen jetzt in den Karten)
-            Object.keys(byTitle).forEach(title => {
-                const section = byTitle[title];
-                if (section.nodes[0].parentNode) section.nodes[0].parentNode.removeChild(section.nodes[0]);
-            });
-            card[0].parentNode.insertBefore(frag, card[0].nextSibling);
         }
 
         // Profilkontrolle: je Nutzer gibt es bereits eine Zeile (altes + neues Foto) - sie wird selbst zum Container
@@ -695,19 +616,6 @@
                 }
                 #form-control .epa-album-group li.upload_normal .detaildata { display: none; }
                 #form-control .epa-album-group li.upload_normal strong { display: block; margin-top: 6px; font-weight: normal; color: var(--epa-text-muted); }
-                /* Einzelnutzer-Seite: Abschnitte als Karten */
-                #form-control .epa-card { margin: 0 0 14px; border: 1px solid var(--epa-border); border-radius: 8px; background: var(--epa-card); overflow: hidden; }
-                #form-control .epa-card > .h.h3 { margin: 0; padding: 9px 14px; background: var(--epa-card-head); border-bottom: 1px solid var(--epa-border); text-align: left; }
-                #form-control .epa-card > .h.h3 h3 { margin: 0 !important; font-size: 14px; text-align: left; }
-                #form-control .epa-card-body { display: flow-root; padding: 12px 14px; line-height: 1.6; }
-                #form-control .epa-card-body .previous_photos { margin: 0; }
-                #form-control .epa-admin-block .manual_lock_duration { margin: 8px 0 12px; }
-                #form-control .epa-admin-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; }
-                #form-control .epa-admin-actions .bbutton { margin: 0; }
-                #form-control .epa-admin-actions .submit_info { margin: 0; color: var(--epa-text-muted); }
-                #form-control .epa-history-row { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; align-items: stretch; }
-                #form-control .epa-history-row .epa-card { min-width: 0; }
-                @media (max-width: 900px) { #form-control .epa-history-row { grid-template-columns: 1fr; } }
                 #form-control .epa-separator { display: none; }
 
                 /* ---------- Titelzeile nach Geschlecht: Sie = Rosa, Er = Blau (Minderjährige behalten die Warnfarbe) ---------- */
@@ -1266,6 +1174,8 @@
                     border-color: var(--epa-accent-text, #b79df0);
                     background: rgba(19, 17, 24, 0.96);
                 }
+                /* Profilfotos werden nur automatisch geprüft: Button bleibt unsichtbar, sichtbar sind Rahmen und Prozentzahl */
+                .ai-profile-button { display: none !important; }
                 .ai-check-button:disabled {
                     color: var(--epa-text-muted, #9d96ae);
                     cursor: default;
@@ -1310,8 +1220,14 @@
             if (!config) return;
 
             config.imageElements.each((index, element) => {
-                this.setupImageButton($(element), config.getUrlFromLink);
+                this.setupImageButton($(element), config.getUrlFromLink, false);
             });
+
+            if (config.profileElements) {
+                config.profileElements.each((index, element) => {
+                    this.setupImageButton($(element), config.getUrlFromLink, true);
+                });
+            }
         }
 
         getImageConfig() {
@@ -1323,6 +1239,7 @@
             } else if (Utils.isCurrentPage(Config.URLS.ALBUM_CONTROL)) {
                 return {
                     imageElements: $('li.album_image:not(.upload_normal) .userimage'),
+                    profileElements: $('li.album_image.upload_normal .userimage'), // aktuelles Profilfoto, falls vorhanden
                     getUrlFromLink: true
                 };
             } else if (Utils.isCurrentPage(Config.URLS.PROFILE)) {
@@ -1334,13 +1251,16 @@
             return null;
         }
 
-        setupImageButton(imgElement, getUrlFromLink) {
+        setupImageButton(imgElement, getUrlFromLink, isProfile) {
             // Wrapper um das Bild erstellen
             const imageWrapper = $('<div class="ai-image-wrapper"></div>');
             imgElement.wrap(imageWrapper);
 
             // UI-Elemente erstellen
-            const aiCheckButton = $('<button class="ai-check-button">KI Check</button>');
+            // Profilfotos: unsichtbarer Auslöser nur für die Sammelprüfung, zählt nicht zu den .ai-check-button (Zähler im Menü)
+            const aiCheckButton = isProfile
+                ? $('<button type="button" class="ai-profile-button" hidden tabindex="-1" aria-hidden="true">KI Check</button>')
+                : $('<button class="ai-check-button">KI Check</button>');
             const aiResultContainer = $('<div class="ai-result-container" style="display: none;"></div>');
 
             // Elemente hinzufügen
@@ -1544,8 +1464,16 @@
             return !button.data('epaBusy') && (!level || level === 'error');
         }
 
+        // offene Fotos inkl. der unsichtbaren Profilfoto-Auslöser (Dokumentreihenfolge)
         static pending() {
-            return this.buttons().filter(function() {
+            return $('.ai-check-button, .ai-profile-button').filter(function() {
+                return BulkChecker.needsCheck($(this));
+            });
+        }
+
+        // nur Profilfotos - sie tauchen in stats() nicht auf
+        static pendingProfiles() {
+            return $('.ai-profile-button').filter(function() {
                 return BulkChecker.needsCheck($(this));
             });
         }
@@ -1835,6 +1763,7 @@
             const stats = BulkChecker.stats();
             const running = BulkChecker.running;
             const open = stats.total - stats.checked;
+            const profileOpen = BulkChecker.pendingProfiles().length;
 
             let status = `${stats.checked} von ${stats.total} ${stats.total === 1 ? 'Foto' : 'Fotos'} geprüft`;
             if (stats.flagged) status += ` · ${stats.flagged} auffällig`;
@@ -1847,6 +1776,8 @@
             const runButton = this.menu.find('[data-action="run"]');
             if (running) {
                 runButton.text('Anhalten').prop('disabled', false);
+            } else if (open === 0 && profileOpen > 0) {
+                runButton.text(profileOpen === 1 ? 'Profilfoto prüfen' : 'Profilfotos prüfen').prop('disabled', false);
             } else if (open === 0) {
                 runButton.text('Alle Fotos geprüft').prop('disabled', true);
             } else if (stats.checked === 0) {
@@ -1855,7 +1786,8 @@
                 runButton.text(open === 1 ? 'Restliches Foto prüfen' : `Restliche ${open} Fotos prüfen`).prop('disabled', false);
             }
 
-            this.menu.find('[data-action="next-flagged"]').prop('disabled', stats.flagged === 0);
+            // auch auffällige Profilfotos sind anspringbar, obwohl sie nicht mitgezählt werden
+            this.menu.find('[data-action="next-flagged"]').prop('disabled', $('.ai-generated-image, .ai-modified-image').length === 0);
             this.menu.toggleClass('epa-menu-running', running);
         }
 
