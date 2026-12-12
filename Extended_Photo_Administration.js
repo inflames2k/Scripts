@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name        Extended Photo Administration
 // @match       https://photo.knuddels.de/*
-// @version     3.4
+// @version     3.5
 // @grant       GM_openInTab
 // @grant       unsafeWindow
 // @author      riesaboy
@@ -455,6 +455,7 @@
             } else if (Utils.isCurrentPage(Config.URLS.ADMIN_PROFILE)) {
                 // Fotoadministration eines einzelnen Nutzers: gleiche Karte wie in der Profilkontrolle
                 this.groupSingleProfile();
+                this.reorderSingleProfile();
                 this.addStyles('#kmain form#form');
                 return;
             } else {
@@ -474,6 +475,89 @@
                 const gender = Utils.extractGender(info);
                 if (gender) li.addClass('epa-' + gender);
             });
+        }
+
+        /**
+         * Einzelnutzer-Seite: Reihenfolge der Abschnitte im Formular neu ordnen
+         *   Foto-Karte -> Administration ausführen -> Uploadsperren | Ein-/Ausblendungen (nebeneinander)
+         *   -> bisherige Profilfotos -> abgelehnte Profilfotos
+         * Es werden nur Knoten verschoben (auch lose Textknoten), keine Formularfelder verändert.
+         */
+        static reorderSingleProfile() {
+            const form = $('#kmain form#form').first();
+            const card = form.children('ul').first();
+            if (!form.length || !card.length) return;
+
+            // Formularinhalt hinter der Karte an den Trennlinien in Abschnitte schneiden
+            const isLine = node => node.nodeType === 1 && node.tagName === 'DIV' &&
+                /border-width:\s*1px 0 0 0/.test(node.getAttribute('style') || '');
+            const sections = [];
+            let current = null;
+            let started = false;
+            Array.from(form[0].childNodes).forEach(node => {
+                if (node === card[0]) { started = true; return; }
+                if (!started) return;
+                if (isLine(node)) { current = { nodes: [node] }; sections.push(current); return; }
+                if (current) current.nodes.push(node);
+            });
+
+            const byTitle = {};
+            sections.forEach(section => {
+                const h3 = section.nodes.find(n => n.nodeType === 1 && n.matches && n.matches('.h.h3'));
+                if (h3) section.title = $.trim($(h3).text());
+                if (section.title) byTitle[section.title] = section;
+            });
+
+            const admin = byTitle['Administration ausführen'];
+            const locks = byTitle['History bisherige Uploadsperren'];
+            const hides = byTitle['History bisherige Ein- und Ausblendungen der Fotos des Users'];
+            if (!admin) return; // unbekannter Seitenaufbau: nichts anfassen
+
+            // Jeder Abschnitt wird zu einer Karte: Kopf (Überschrift) + Inhalt; die alten Trennlinien entfallen
+            const makeCard = section => {
+                const card = document.createElement('div');
+                card.className = 'epa-card';
+                const body = document.createElement('div');
+                body.className = 'epa-card-body';
+                section.nodes.slice(1).forEach(n => {
+                    if (n.nodeType === 1 && n.matches('.h.h3')) card.appendChild(n);
+                    else body.appendChild(n);
+                });
+                card.appendChild(body);
+                return card;
+            };
+
+            const frag = document.createDocumentFragment();
+
+            const adminCard = makeCard(admin);
+            adminCard.classList.add('epa-admin-block'); // fängt auch den schwebenden Ausführen-Button ab
+            const actions = $('<div class="epa-admin-actions"></div>');
+            const button = $(adminCard).find('.bbutton.submit').first();
+            if (button.length) {
+                button.before(actions);
+                actions.append(button, button.nextAll('.submit_info').first());
+            }
+            frag.appendChild(adminCard);
+
+            const columns = [locks, hides].filter(Boolean);
+            if (columns.length) {
+                const row = document.createElement('div');
+                row.className = 'epa-history-row';
+                columns.forEach(section => row.appendChild(makeCard(section)));
+                frag.appendChild(row);
+            }
+
+            // Bildhistorien als Karten, jeweils in der bisherigen Reihenfolge nach den beiden Textkarten
+            ['History bisherige Profilfotos', 'History bisher abgelehnter Profilfotos'].forEach(title => {
+                if (byTitle[title]) frag.appendChild(makeCard(byTitle[title]));
+            });
+
+            // Alte Trennlinien der Abschnitte entfernen (Inhalte stehen jetzt in den Karten)
+            Object.keys(byTitle).forEach(title => {
+                const section = byTitle[title];
+                if (section.nodes[0].parentNode) section.nodes[0].parentNode.removeChild(section.nodes[0]);
+            });
+            card[0].parentNode.insertBefore(frag, card[0].nextSibling);
         }
 
         // Profilkontrolle: je Nutzer gibt es bereits eine Zeile (altes + neues Foto) - sie wird selbst zum Container
@@ -704,6 +788,19 @@
                 }
                 #form-control .epa-album-group li.upload_normal .detaildata { display: none; }
                 #form-control .epa-album-group li.upload_normal strong { display: block; margin-top: 6px; font-weight: normal; color: var(--epa-text-muted); }
+                /* Einzelnutzer-Seite: Abschnitte als Karten */
+                #form-control .epa-card { margin: 0 0 14px; border: 1px solid var(--epa-border); border-radius: 8px; background: var(--epa-card); overflow: hidden; }
+                #form-control .epa-card > .h.h3 { margin: 0; padding: 9px 14px; background: var(--epa-card-head); border-bottom: 1px solid var(--epa-border); text-align: left; }
+                #form-control .epa-card > .h.h3 h3 { margin: 0 !important; font-size: 14px; text-align: left; }
+                #form-control .epa-card-body { display: flow-root; padding: 12px 14px; line-height: 1.6; }
+                #form-control .epa-card-body .previous_photos { margin: 0; }
+                #form-control .epa-admin-block .manual_lock_duration { margin: 8px 0 12px; }
+                #form-control .epa-admin-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; }
+                #form-control .epa-admin-actions .bbutton { margin: 0; }
+                #form-control .epa-admin-actions .submit_info { margin: 0; color: var(--epa-text-muted); }
+                #form-control .epa-history-row { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; align-items: stretch; }
+                #form-control .epa-history-row .epa-card { min-width: 0; }
+                @media (max-width: 900px) { #form-control .epa-history-row { grid-template-columns: 1fr; } }
                 #form-control .epa-separator { display: none; }
 
                 /* ---------- Titelzeile nach Geschlecht: Sie = Rosa, Er = Blau (Minderjährige behalten die Warnfarbe) ---------- */
