@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name        Extended Photo Administration
 // @match       https://photo.knuddels.de/*
-// @version     3.5
+// @version     3.6
 // @grant       GM_openInTab
 // @grant       unsafeWindow
 // @author      riesaboy
