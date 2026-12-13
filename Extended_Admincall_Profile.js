@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Extended Admincall - Profilteam
 // @namespace    http://ps.addins.net/profilteam
-// @version      1.0.0
+// @version      1.0.1
 // @description  Schlanke Ausgabe von Extended Admincall für das Profilteam (Profilbilder, Profilinhalt/Nickname, Fotokommentare)
 // @author       riesaboy
 // @match        https://*.knuddels.de/ac/*
@@ -655,7 +655,7 @@ class BaseVariables
                       <center><b>Verwarntexte - Profilinhalt</b></center><br>
                       <table id="profileContentWarnDiv" style="width: 100%">
                           <th style="width: 0px; display: none;"/>
-                          <th title="Bezeichnung. Verwendet für Comment von /macro warn.\r\nBeispiel: Verwarnt wg. [Verstoß] [Meldenummer]">Verstoß</th>
+                          <th title="Bezeichnung der Verwarnung (Eintrag im Dropdown)">Verstoß</th>
                           <th title="Verwarntext der per /m an den gemeldeten versendet wird.">Verwarntext</th>
                           <th title="Kommentar der als Meldekommentar erfasst wird">Kommentar</th>
                           <th></th>
@@ -665,7 +665,7 @@ class BaseVariables
                       <center><b>Verwarntexte - Profilbilder</b></center><br>
                       <table id="profilePictureWarnDiv" style="width: 100%">
                           <th style="width: 0px; display: none;"/>
-                          <th title="Bezeichnung. Verwendet für Comment von /macro warn.\r\nBeispiel: Verwarnt wg. [Verstoß] [Meldenummer]">Verstoß</th>
+                          <th title="Bezeichnung der Verwarnung (Eintrag im Dropdown)">Verstoß</th>
                           <th title="Verwarntext der per /m an den gemeldeten versendet wird.">Verwarntext</th>
                           <th title="Kommentar der als Meldekommentar erfasst wird">Kommentar</th>
                           <th></th>
@@ -2132,7 +2132,6 @@ class BaseVariables
             var $link = $(this);
             var $dropdown = $link.closest('.dropdown-content');
             var warnArray = null;
-            var tag = '';
 
             switch($link.attr('data-warn-type'))
             {
@@ -2142,7 +2141,6 @@ class BaseVariables
                     break;
                 case 'Profilbilder':
                     warnArray = baseVariables.settings.warnTextCollection.profilePictureWarns;
-                    tag = 'PROFILE~PROFILE';
                     break;
             }
 
@@ -2153,10 +2151,9 @@ class BaseVariables
             if(!warning)
                 return false;
 
-            var messageCommand = warning.title.startsWith('Hinweis:')
-                ? '/m ' + baseVariables.reportedUser + ':Hinweis§'
-                : '/macro warn:' + baseVariables.reportedUser + '|' + tag + ' Verwarnt wg. '
-                  + warning.title + ' ' + baseVariables.reportID + '|';
+            // Hinweise werden als Hinweis, alles andere als Verwarnung per /m versendet
+            var messageCommand = '/m ' + baseVariables.reportedUser
+                + (warning.title.startsWith('Hinweis:') ? ':Hinweis§' : ':Verwarnung§');
 
             messageCommand += applyWildcards(warning.text);
 
